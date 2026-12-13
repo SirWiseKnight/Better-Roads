@@ -1,0 +1,30 @@
+[h1]BETTER ROADS[/h1]
+
+Wider streets and traffic that actually drives. Expanded streets with traffic lights and corner braking. Vanilla traffic management remains in charge.
+
+[hr][/hr]
+
+[h2]Wider roads[/h2]
+The city expands outward to accommodate wider roads while preserving sidewalk widths and building interiors. Routes and fixtures follow the expanded layout.
+
+[h2]Traffic lights[/h2]
+The town's traffic lights actually cycle green, yellow and red, with the lit lens glowing. Traffic stops on red (and on yellow when it still can), and every player sees the same lights at the same time.
+
+[h2]Intersection driving[/h2]
+Traffic slows for corners and obeys signals. HOOD manages vehicle population, passing and parking. No custom towing or cleanup.
+
+[hr][/hr]
+
+[h2]Good to know[/h2]
+[list]
+[*]Built for the game's own mod loader. Enable it in the [b]MODS[/b] menu and restart when asked.
+[*]Remove any old [i]override.cfg[/i] and [i]hood_modloader[/i] folder from your HOOD folder. The old standalone loader stops this mod's patches from taking effect.
+[*]Co-op: everyone needs the same version. The host runs the traffic. Every player builds the same roads on their own machine.
+[*]Works with Business Expansion: its shops keep their places.
+[*]Cars, handling and lamps are in the separate [b]Better Cars[/b] mod. Better Roads works with or without it.
+[/list]
+
+[h2]Credits[/h2]
+[list]
+[*]Earlier versions included work based on [b]Hardwater's Traffic Fixes[/b].
+[/list]

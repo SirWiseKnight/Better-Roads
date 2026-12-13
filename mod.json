@@ -1,0 +1,102 @@
+{
+  "author": "SirWise",
+  "description": "Expands the original city for wider roads while preserving original sidewalk widths and building interiors. Moves fixtures and routes, reconnects sewers, supports saved coordinates, and spreads path maintenance across frames. Vanilla traffic population and lifecycle; intersection signals and corner braking retained.",
+  "entry": "streets.gd",
+  "game_version": "0.14.38",
+  "id": "better_roads",
+  "kind": "gameplay",
+  "mod_api": 1.0,
+  "name": "Better Roads",
+  "patches": [
+    {
+      "append": "func _light_gap() -> float:\n\tvar _city: Node = (Engine.get_meta(&\"city_traffic\") if Engine.has_meta(&\"city_traffic\") else null)\n\treturn _city.light_gap(self) if _city != null and _is_traffic() else INF",
+      "desc": "traffic sees a red light as something in the way",
+      "script": "res://scripts/vehicles/vehicle.gd"
+    },
+    {
+      "all": true,
+      "desc": "traffic stops at red lights",
+      "find": "_gap_ahead_cached = _traffic_look_ahead()",
+      "replace": "_gap_ahead_cached = minf(_traffic_look_ahead(), _light_gap())",
+      "script": "res://scripts/vehicles/vehicle.gd"
+    },
+    {
+      "desc": "traffic slows for corners and red lights",
+      "func": "_apply_throttle",
+      "prepend": "var _city_rules: Node = (Engine.get_meta(&\"city_traffic\") if Engine.has_meta(&\"city_traffic\") else null)\nif _city_rules != null and not braking and throttle > 0.0 and _is_traffic():\n\tthrottle = minf(throttle, _city_rules.speed_cap(self) / maxf(_top_speed(), 0.01))",
+      "script": "res://scripts/vehicles/vehicle.gd"
+    },
+    {
+      "desc": "people wandering about cross streets on the zebras",
+      "func": "_wander_ok",
+      "prepend": "var _roads: Node = Engine.get_meta(&\"better_roads\", null)\nif _roads != null and _roads.jaywalks(path):\n\treturn false",
+      "script": "res://scripts/npc/npc_nav.gd"
+    },
+    {
+      "script": "res://scripts/world/world_runtime.gd",
+      "func": "begin_session",
+      "desc": "Expand the authored map before NPC posts, save restoration and navigation use its coordinates",
+      "prepend": "if not _session_live and Engine.has_meta(&\"better_roads\"):\n\tEngine.get_meta(&\"better_roads\").apply(self)"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "find": "var world := _world_blob()",
+      "replace": "var world := preload(\"res://mods/better_roads/save_coordinates.gd\").world(_world_blob(), true)",
+      "all": false,
+      "desc": "Load original save coordinates into the expanded city"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "find": "worlds[world_scene] = _drop_loose(_capture_world(full))",
+      "replace": "worlds[world_scene] = preload(\"res://mods/better_roads/save_coordinates.gd\").world(_drop_loose(_capture_world(full)), false)",
+      "all": false,
+      "desc": "Keep disk world snapshots in original map coordinates"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "func": "_with_world_pose",
+      "prepend": "fresh = preload(\"res://mods/better_roads/save_coordinates.gd\").player(fresh, false)",
+      "desc": "Keep saved player poses compatible with the original map"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "find": "var pose := _pose_of(blob)",
+      "replace": "var pose := preload(\"res://mods/better_roads/save_coordinates.gd\").player(_pose_of(blob), true)",
+      "all": false,
+      "desc": "Restore saved players relative to moved buildings"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "find": "fresh[\"world_poses\"] = poses",
+      "replace": "if fresh.has(\"_better_roads_coordinates\"):\n\t\tposes[world_scene][\"_better_roads_coordinates\"] = fresh[\"_better_roads_coordinates\"]\n\tfresh[\"world_poses\"] = poses",
+      "all": false,
+      "desc": "Preserve exact expanded player poses alongside canonical save coordinates"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "find": "house[\"jobs\"] = Jobs.to_save_dict()",
+      "replace": "house[\"jobs\"] = preload(\"res://mods/better_roads/save_coordinates.gd\").activity(Jobs.to_save_dict(),\"jobs\",false)",
+      "all": false,
+      "desc": "Save jobs in original coordinates with exact expanded poses"
+    },
+    {
+      "script": "res://scripts/autoload/save_game.gd",
+      "find": "house[\"weed_deals\"] = WeedDeals.to_save_dict()",
+      "replace": "house[\"weed_deals\"] = preload(\"res://mods/better_roads/save_coordinates.gd\").activity(WeedDeals.to_save_dict(),\"weed_deals\",false)",
+      "all": false,
+      "desc": "Save weed_deals in original coordinates with exact expanded poses"
+    },
+    {
+      "script": "res://scripts/npc/npc_nav.gd",
+      "find": "mesh.edge_max_error = 2.5",
+      "replace": "mesh.edge_max_error = 1.0\n\tmesh.detail_sample_max_error = 2.5",
+      "all": false,
+      "desc": "Preserve kerb contours without overlapping sub-kerb height detail triangles"
+    }
+  ],
+  "tags": [
+    "World"
+  ],
+  "version": "1.4.0",
+  "workshop_id": 3852768139
+}
