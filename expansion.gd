@@ -27,6 +27,7 @@ var stair_state: Array = []
 var interior_original: Dictionary = {}
 var interior_expanded: Dictionary = {}
 var fixture_attachments: Dictionary = {}
+var ground_repair := preload("ground_repair.gd").new()
 
 func configure(owner_world: Node3D, owner_streets: Node) -> void:
 	world = owner_world
@@ -428,6 +429,8 @@ func _move(node: Node3D, move: Vector3) -> void:
 	report.objects += 1
 
 func apply() -> void:
+	if not cuts_x.is_empty() or not cuts_z.is_empty():
+		ground_repair.capture(world,self)
 	for group in assemblies:
 		for node in group.nodes: _move(node,group.move)
 	var city := world.get_node("City")
@@ -501,6 +504,7 @@ func apply() -> void:
 	CBRoadBake.mark_all_dirty(world.get_tree())
 	for piece in world.get_tree().get_nodes_in_group(CBRoadBake.PIECE_GROUP):
 		if world.is_ancestor_of(piece) and piece.has_method("_changed"): piece.call("_changed")
+	ground_repair.repair_after_rebuild.call_deferred(report)
 	_restore_road_lamps.call_deferred()
 	# Procedural wires cached their endpoints during _ready, before the layout.
 	# Rebuild once after road-owned poles finish their deferred rebuilds.
@@ -566,8 +570,13 @@ func _join_sewers() -> void:
 			if (poses[a] as Transform3D).origin.distance_to((poses[b] as Transform3D).origin)>0.05: continue
 			var delta := b.global_position-a.global_position
 			if delta.length()<0.02: continue
-			var axis := 0 if absf(delta.x)>absf(delta.z) else 2
+			var facing := (poses[a] as Transform3D).basis.z
+			var axis := 0 if absf(facing.x)>absf(facing.z) else 2
+			if absf(delta[axis])<0.02:
+				axis = 0 if absf(delta.x)>absf(delta.z) else 2
+			if absf(delta[axis])<0.02: continue
 			var source: Node3D = null
+			var source_port_center := Vector3.ZERO
 			for candidate in straights:
 				var ports: Array[Node3D] = []
 				for port in candidate.get_children():
@@ -576,16 +585,21 @@ func _join_sewers() -> void:
 				var along := (ports[1].global_position-ports[0].global_position).normalized()
 				if absf(along[axis])>0.99:
 					source=candidate
+					source_port_center = (ports[0].global_position+ports[1].global_position)*0.5
 					break
 			if source==null: continue
 			var old_box: AABB = boxes[source]
 			var box := AABB(old_box.position+source.global_position-(poses[source] as Transform3D).origin,old_box.size)
-			var shift := (a.global_position+b.global_position)*0.5-source.global_position
+			var shift := (a.global_position+b.global_position)*0.5-source_port_center
 			shift[axis]=0.0
+			var low := minf(a.global_position[axis],b.global_position[axis])
+			var high := maxf(a.global_position[axis],b.global_position[axis])
+			var drift := delta if a.global_position[axis]<b.global_position[axis] else -delta
+			drift[axis]=0.0
 			var chunk := SewerChunk.new()
 			chunk.name="BetterRoadsConnector%d"%joined
 			parent.add_child(chunk)
-			var count := preload("facade_join.gd").add(chunk,source,box,axis,minf(a.global_position[axis],b.global_position[axis]),maxf(a.global_position[axis],b.global_position[axis]),0,shift)
+			var count := preload("facade_join.gd").add(chunk,source,box,axis,low,high,0,shift,-1,0.0,0.0,INF,drift)
 			if count>0: joined+=1
 			else: chunk.queue_free()
 	report.sewer_joins=joined
