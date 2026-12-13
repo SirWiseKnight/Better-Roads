@@ -247,6 +247,22 @@ func _build_assemblies() -> void:
 			# the road's projected insertion band. Move its whole block to one
 			# side; an interpolated fraction pushes attached walls into sidewalks.
 			group.move.x=_rigid_axis(center.x,cuts_x)-origin.x-center.x
+	_align_market_stairwell()
+
+func _align_market_stairwell() -> void:
+	var market := world.get_node_or_null("City/Interiors/BlackMarket")
+	var rear_building := world.get_node_or_null("City/Buildings/Building51")
+	if market == null or rear_building == null: return
+	var market_group: Dictionary = {}
+	var rear_group: Dictionary = {}
+	for group in assemblies:
+		if market in group.nodes: market_group = group
+		if rear_building in group.nodes: rear_group = group
+	if market_group.is_empty() or rear_group.is_empty(): return
+	# Their shells overlap at the rear stairwell in the authored map. The
+	# roadway ends here, so independent setbacks slide the rear shell across
+	# the upper landing. Keep the original sideways alignment at this seam.
+	rear_group.move.x = market_group.move.x
 
 func _build_interior_volumes() -> void:
 	# Some authored interiors use a terrain road as their ground floor. There
