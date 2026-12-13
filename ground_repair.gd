@@ -2,78 +2,80 @@ extends RefCounted
 
 # Record the original ground before setbacks. Only repair exposed street-level
 # ground; a ray reaching an original cellar/courtyard is an intentional opening.
-const CELL := 0.25
+const CELL := 0.5
 const MASK := 1 | 16 | 261120 # world, terrain and every interior storey
+const SEAM_WIDTH := 0.75
+const SURFACE_TOLERANCE := 0.18
 var cells: Dictionary = {}
 var world: Node3D
-var streets: Node
+var terrain: Node3D
 var restored := 0
 var area := 0.0
 var patches: Array[Dictionary] = []
 
-func capture(owner_world: Node3D, owner_streets: Node, buildings: Array[Dictionary]) -> void:
+func capture(owner_world: Node3D, expansion: RefCounted) -> void:
 	world = owner_world
-	streets = owner_streets
 	cells.clear()
-	for row in buildings:
-		var box: AABB = row.box
-		var move: Vector3 = row.move
-		var r := Rect2(box.position.x,box.position.z,box.size.x,box.size.z)
-		# The setback belongs to a widened street. A closer sunken service lane
-		# may be several metres below this building's frontage.
-		var top: float = streets._street_level(r.get_center(),true)
-		if move == Vector3.ZERO or is_nan(top) or box.position.y > top+0.5 or box.end.y < top-0.5: continue
-		if absf(move.x) > 0.01:
-			add_region(Rect2(r.position.x if move.x>0 else r.end.x+move.x,r.position.y,minf(absf(move.x),r.size.x),r.size.y),top,true)
-		if absf(move.z) > 0.01:
-			add_region(Rect2(r.position.x,r.position.y if move.z>0 else r.end.y+move.z,r.size.x,minf(absf(move.z),r.size.y)),top,true)
-		# Irregular shells have recesses and ledges inside their bounding box.
-		# A translated shell can expose old ground there too, even when the
-		# old and new bounding boxes overlap. Preserve actual original support.
-		add_region(r,top,false)
-	# Also retain the original support at terrain joins, not just building fronts.
-	# These strips cover every edge of roads, yards and raised pavement pieces.
-	var terrain := world.get_node_or_null("City/Terrain")
+	terrain = world.get_node_or_null("City/Terrain")
 	if terrain == null: return
-	for node in terrain.get_children():
-		if not node is Node3D or node is CBStairs: continue
-		if node is CBRoad:
-			var reach: float = node.width*0.5+(node.sidewalk_width if node.sidewalks else 0.0)
-			for i in node.points.size()-1:
-				var a: Vector3 = node.to_global(node.points[i])
-				var b: Vector3 = node.to_global(node.points[i+1])
-				var ab := Vector2(b.x-a.x,b.z-a.z).normalized()
-				var side := Vector2(-ab.y,ab.x)*reach
-				var edge := Rect2(Vector2(a.x,a.z)+side,Vector2.ZERO)
-				for p: Vector2 in [Vector2(a.x,a.z)-side,Vector2(b.x,b.z)-side,Vector2(b.x,b.z)+side]: edge = edge.expand(p)
-				add_region(edge,(a.y+b.y)*0.5+0.15,false)
-			continue
-		var box: AABB = streets.bounds(node)
-		var r := Rect2(box.position.x,box.position.z,box.size.x,box.size.z)
-		var top: float = streets._street_level(r.get_center())
-		if is_nan(top) or box.position.y > top+0.5 or box.end.y < top-0.5: continue
-		add_region(Rect2(r.position,Vector2(minf(1,r.size.x),r.size.y)),top,false)
-		add_region(Rect2(r.end.x-1,r.position.y,1,r.size.y),top,false)
-		add_region(Rect2(r.position,Vector2(r.size.x,minf(1,r.size.y))),top,false)
-		add_region(Rect2(r.position.x,r.end.y-1,r.size.x,1),top,false)
+	for row in expansion.road_state:
+		var road: CBRoad = row.node
+		if not terrain.is_ancestor_of(road): continue
+		var line: PackedVector3Array = row.line
+		var reach: float = row.width*0.5
+		if CBRoad.is_road_kind(road.kind) and road.sidewalks: reach += row.walk
+		for i in line.size()-1:
+			var a := line[i]
+			var b := line[i+1]
+			var side := (b-a).slide(Vector3.UP).normalized().cross(Vector3.UP)*reach
+			if side.is_zero_approx(): continue
+			_capture_edge(a-side,b-side,expansion)
+			_capture_edge(a+side,b+side,expansion)
+			_capture_edge(a-side,a+side,expansion)
+			_capture_edge(b-side,b+side,expansion)
+	# Some rooms use the original terrain as their base floor. Preserve that
+	# support relative to the moved room, even where the terrain itself warps.
+	for group in expansion.assemblies:
+		for node: Node3D in group.nodes:
+			if node.get_parent().name != &"Interiors" or (group.move as Vector3).is_zero_approx(): continue
+			var box: AABB
+			if node is BuildingInterior:
+				box = node.global_transform*AABB(node.interior_min,node.interior_max-node.interior_min)
+			elif node.has_node("Shell") and node.has_node("Decks"):
+				box = expansion.boxes.get(node.get_node("Shell"),AABB())
+			if box.size.x <= 0.0 or box.size.z <= 0.0: continue
+			add_region(Rect2(box.position.x,box.position.z,box.size.x,box.size.z),box.position.y,expansion,node,group.move)
 
-func add_region(rect: Rect2, top: float, allow_void: bool) -> void:
+func _capture_edge(a: Vector3, b: Vector3, expansion: RefCounted) -> void:
+	var steps := maxi(1,ceili(a.distance_to(b)/CELL))
+	for i in steps+1:
+		var at := a.lerp(b,float(i)/steps)
+		var rect := Rect2(Vector2(at.x,at.z),Vector2.ZERO).grow(SEAM_WIDTH)
+		add_region(rect,at.y,expansion)
+
+func add_region(rect: Rect2, top: float, expansion: RefCounted, interior: Node3D = null, move: Vector3 = Vector3.ZERO) -> void:
 	for x in range(floori(rect.position.x/CELL),ceili(rect.end.x/CELL)):
 		for z in range(floori(rect.position.y/CELL),ceili(rect.end.y/CELL)):
-			var key := Vector2i(x,z)
+			var key := Vector4i(x,roundi(top/CELL),z,0 if interior == null else interior.get_index()+1)
 			if cells.has(key): continue
-			var tile := Rect2(Vector2(x,z)*CELL,Vector2.ONE*CELL).intersection(rect)
-			if tile.get_area() < 0.00001: continue
+			var tile := Rect2(Vector2(x,z)*CELL,Vector2.ONE*CELL)
+			if interior != null: tile = tile.intersection(rect)
 			var center := tile.get_center()
-			var level := top
-			var hit := ground(Vector3(center.x,level,center.y))
-			if hit.is_empty():
-				if not allow_void: continue
-			elif hit.normal.y < 0.7 or hit.position.y < top-0.4:
-				continue
-			elif not allow_void:
-				level = hit.position.y
-			cells[key] = {"rect":tile,"top":level,"original":not hit.is_empty()}
+			var hit := ground(Vector3(center.x,top,center.y))
+			if hit.is_empty() or hit.normal.y < 0.9 or absf(hit.position.y-top) > 0.4: continue
+			var collider := hit.collider as Node3D
+			if collider == null or not terrain.is_ancestor_of(collider): continue
+			if interior is BuildingInterior and not interior.holds_point(hit.position+Vector3.UP*0.12): continue
+			var level: float = hit.position.y
+			var target := Rect2()
+			var first := true
+			for corner in [tile.position,Vector2(tile.end.x,tile.position.y),tile.end,Vector2(tile.position.x,tile.end.y)]:
+				var rest := Vector3(corner.x,level,corner.y)
+				var expanded: Vector3 = expansion.map_point(rest) if interior == null else rest+move
+				var point := Vector2(expanded.x,expanded.z)
+				target = Rect2(point,Vector2.ZERO) if first else target.expand(point)
+				first = false
+			cells[key] = {"rect":target,"top":level}
 
 func ground(at: Vector3) -> Dictionary:
 	var space := world.get_world_3d().direct_space_state
@@ -90,12 +92,23 @@ func ground(at: Vector3) -> Dictionary:
 		ray.exclude = excluded
 	return {}
 
-func missing(at: Vector3, had_ground: bool) -> bool:
+func missing(at: Vector3) -> bool:
 	var hit := ground(at)
 	if hit.is_empty(): return true
 	# A new drop through to a sewer ceiling/floor is still a hole. A lower
 	# courtyard present before the changes was excluded during capture.
-	return had_ground and hit.position.y < at.y-0.45
+	return hit.position.y < at.y-SURFACE_TOLERANCE
+
+func repair_after_rebuild(report: Dictionary) -> void:
+	if cells.is_empty() or not is_instance_valid(world) or not world.is_inside_tree(): return
+	# CBRoad rebuilds its mesh and collision deferred. Wait until the updated
+	# shapes have stepped into physics before comparing the two landscapes.
+	var tree := world.get_tree()
+	await tree.physics_frame
+	await tree.physics_frame
+	if not is_instance_valid(world) or not world.is_inside_tree(): return
+	report.ground_patches = repair()
+	report.ground_area = area
 
 func repair() -> int:
 	if not is_instance_valid(world): return 0
@@ -103,7 +116,8 @@ func repair() -> int:
 	restored = 0
 	area = 0
 	patches.clear()
-	for cell: Dictionary in cells.values(): patch(builder,cell.rect,cell.top,cell.original,0)
+	for cell: Dictionary in cells.values(): patch(cell.rect,cell.top,0)
+	cells.clear()
 	if restored == 0: return 0
 	# Merge coplanar tiles so the physics/navmesh gets pavement strips, not
 	# thousands of separate little triangles along the same flat surface.
@@ -131,7 +145,7 @@ func repair() -> int:
 	for tile in merged:
 		var a: Vector2 = tile.rect.position
 		var b: Vector2 = tile.rect.end
-		var y: float = tile.top
+		var y: float = tile.top-0.015
 		builder.call("quad",Vector3(a.x,y,a.y),Vector3(b.x,y,a.y),Vector3(b.x,y,b.y),Vector3(a.x,y,b.y),&"walk",Vector3.UP)
 	var body := StaticBody3D.new()
 	body.name = "BetterRoadsFill"
@@ -144,21 +158,25 @@ func repair() -> int:
 	shape.shape = builder.call("to_shape")
 	body.add_child(shape)
 	world.add_child(body)
+	body.global_transform = Transform3D.IDENTITY
 	if NpcNav.instance != null: NpcNav.instance.request_flat_rebake()
 	return restored
 
-func patch(builder: RefCounted, rect: Rect2, top: float, original: bool, depth: int) -> void:
+func patch(rect: Rect2, top: float, depth: int) -> void:
 	var r := rect.grow(-minf(0.002,minf(rect.size.x,rect.size.y)*0.1))
 	var count := 0
-	for p: Vector2 in [r.get_center(),r.position,Vector2(r.end.x,r.position.y),r.end,Vector2(r.position.x,r.end.y)]:
-		if missing(Vector3(p.x,top,p.y),original): count += 1
+	var center := r.get_center()
+	var center_missing := missing(Vector3(center.x,top,center.y))
+	if center_missing: count += 1
+	for p: Vector2 in [r.position,Vector2(r.end.x,r.position.y),r.end,Vector2(r.position.x,r.end.y)]:
+		if missing(Vector3(p.x,top,p.y)): count += 1
 	if count == 0: return
-	if count < 5 and depth < 2:
+	if count < 5 and depth < 3:
 		var size := rect.size*0.5
 		for off in [Vector2.ZERO,Vector2(size.x,0),Vector2(0,size.y),size]:
-			patch(builder,Rect2(rect.position+off,size),top,original,depth+1)
+			patch(Rect2(rect.position+off,size),top,depth+1)
 		return
-	if count < 5: return # Never lay paving over a supported edge (z-fighting).
+	if not center_missing or count < 3: return
 	patches.append({"rect":rect,"top":top})
 	restored += 1
 	area += rect.get_area()

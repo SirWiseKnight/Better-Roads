@@ -3,12 +3,14 @@ extends RefCounted
 # Copy a slice of original, non-interactive scenery into newly inserted space.
 # Clipping preserves source UVs/normals: it never scales a facade texture or
 # changes an existing building, door, window, floor or collision shape.
-static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low: float, high: float, serial: int, transverse: Vector3 = Vector3.ZERO, cross_axis: int = -1, cross_low: float = 0.0, cross_high: float = 0.0, max_bottom: float = INF) -> int:
+static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low: float, high: float, serial: int, transverse: Vector3 = Vector3.ZERO, cross_axis: int = -1, cross_low: float = 0.0, cross_high: float = 0.0, max_bottom: float = INF, drift: Vector3 = Vector3.ZERO) -> int:
 	var cursor := low
 	var added := 0
 	var profile: Array = []
 	var profile_cache := {}
 	var source_left: bool = source_box.get_center()[axis]<(low+high)*0.5
+	var slope := drift/maxf(high-low,0.01)
+	var midpoint := (low+high)*0.5
 	if source.get_parent().name==&"Buildings":profile=_source_triangles(source)
 	while cursor<high-0.01:
 		var stop := minf(high,cursor+source_box.size[axis])
@@ -29,7 +31,7 @@ static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low
 			transform.origin+=shift
 			var normals := transform.basis.inverse().transposed()
 			for surface in node.mesh.get_surface_count():
-				if node.mesh.surface_get_primitive_type(surface)!=Mesh.PRIMITIVE_TRIANGLES: continue
+				if node.mesh is ArrayMesh and node.mesh.surface_get_primitive_type(surface)!=Mesh.PRIMITIVE_TRIANGLES: continue
 				var arrays := node.mesh.surface_get_arrays(surface)
 				var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 				var normal_data: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL]!=null else PackedVector3Array()
@@ -54,9 +56,13 @@ static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low
 					for triangle: Array in triangles:
 						if transform.basis.determinant()<0: triangle.reverse()
 						for vertex in triangle:
-							builder.set_normal(vertex.n)
+							var at: Vector3 = vertex.v
+							var normal: Vector3 = vertex.n
+							at += slope*(at[axis]-midpoint)
+							normal[axis] -= normal.dot(slope)
+							builder.set_normal(normal.normalized())
 							builder.set_uv(vertex.uv)
-							builder.add_vertex(vertex.v)
+							builder.add_vertex(at)
 							count+=1
 				if count>0:
 					if not uv_data.is_empty(): builder.generate_tangents()
@@ -222,7 +228,10 @@ static func _triangulate(polygon: Array) -> Array:
 	for i in range(polygon.size()-1,-1,-1):
 		if polygon.size()>2 and polygon[i].v.distance_squared_to(polygon[(i+1)%polygon.size()].v)<.0000000001:polygon.remove_at(i)
 	if polygon.size()<3:return []
-	if polygon.size()==3:return [polygon.duplicate()]
+	if polygon.size()==3:
+		var a: Vector3 = polygon[1].v-polygon[0].v
+		var b: Vector3 = polygon[2].v-polygon[0].v
+		return [polygon] if a.cross(b).length_squared()>0.0000000001 else []
 	var normal := Vector3.ZERO
 	var origin: Vector3 = polygon[0].v
 	for i in polygon.size():normal+=(polygon[i].v-origin).cross(polygon[(i+1)%polygon.size()].v-origin)
@@ -244,12 +253,14 @@ static func _clip(polygon: Array, axis: int, boundary: float, greater: bool) -> 
 	var out: Array = []
 	if polygon.is_empty(): return out
 	var a: Dictionary = polygon[-1]
-	var a_inside: bool = a.v[axis]>=boundary-0.0001 if greater else a.v[axis]<=boundary+0.0001
+	var a_inside: bool = a.v[axis]>=boundary if greater else a.v[axis]<=boundary
 	for b: Dictionary in polygon:
-		var b_inside: bool = b.v[axis]>=boundary-0.0001 if greater else b.v[axis]<=boundary+0.0001
+		var b_inside: bool = b.v[axis]>=boundary if greater else b.v[axis]<=boundary
 		if a_inside!=b_inside:
 			var t: float = (boundary-a.v[axis])/(b.v[axis]-a.v[axis])
-			out.append({"v":a.v.lerp(b.v,t),"n":a.n.lerp(b.n,t).normalized(),"uv":a.uv.lerp(b.uv,t)})
+			var at: Vector3 = a.v.lerp(b.v,t)
+			at[axis] = boundary
+			out.append({"v":at,"n":a.n.lerp(b.n,t).normalized(),"uv":a.uv.lerp(b.uv,t)})
 		if b_inside: out.append(b)
 		a=b
 		a_inside=b_inside
