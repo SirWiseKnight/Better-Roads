@@ -3,7 +3,7 @@ extends RefCounted
 # Copy a slice of original, non-interactive scenery into newly inserted space.
 # Clipping preserves source UVs/normals: it never scales a facade texture or
 # changes an existing building, door, window, floor or collision shape.
-static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low: float, high: float, serial: int, transverse: Vector3 = Vector3.ZERO, cross_axis: int = -1, cross_low: float = 0.0, cross_high: float = 0.0, max_bottom: float = INF, drift: Vector3 = Vector3.ZERO) -> int:
+static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low: float, high: float, serial: int, transverse: Vector3 = Vector3.ZERO, cross_axis: int = -1, cross_low: float = 0.0, cross_high: float = 0.0, max_bottom: float = INF, drift: Vector3 = Vector3.ZERO, clearances: Array[AABB] = []) -> int:
 	var cursor := low
 	var added := 0
 	var profile: Array = []
@@ -15,6 +15,10 @@ static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low
 	while cursor<high-0.01:
 		var stop := minf(high,cursor+source_box.size[axis])
 		if stop<=cursor: break
+		var segment_box := AABB(source_box.position+transverse,source_box.size)
+		segment_box.position[axis] = cursor
+		segment_box.size[axis] = stop-cursor
+		var segment_clearances: Array[AABB] = clearances.filter(func(box: AABB) -> bool: return box.intersects(segment_box))
 		var shift := transverse
 		# Retain the source's outward end wall. A middle slice has an open
 		# cut face, which becomes visible above a shorter adjoining building.
@@ -52,7 +56,7 @@ static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low
 					if cross_axis>=0:polygon=_clip(_clip(polygon,cross_axis,cross_low,true),cross_axis,cross_high,false)
 					var polygons := _stitch(polygon,profile,profile_cache,axis,attach,source_left,cursor,stop) if join_source else [polygon]
 					var triangles: Array = []
-					for piece: Array in polygons:triangles.append_array(_triangulate(piece))
+					for piece: Array in polygons:triangles.append_array(_clearance_triangles(piece,segment_clearances))
 					for triangle: Array in triangles:
 						if transform.basis.determinant()<0: triangle.reverse()
 						for vertex in triangle:
@@ -68,8 +72,8 @@ static func add(parent: Node3D, source: Node3D, source_box: AABB, axis: int, low
 					if not uv_data.is_empty(): builder.generate_tangents()
 					builder.commit(combined)
 		if cross_axis>=0 and combined.get_surface_count()>0:
-			_close_cross_cut(combined,meshes,source_box,shift,axis,cursor,stop,cross_axis,cross_low,-1,profile if join_source else [],profile_cache,attach,source_left)
-			_close_cross_cut(combined,meshes,source_box,shift,axis,cursor,stop,cross_axis,cross_high,1,profile if join_source else [],profile_cache,attach,source_left)
+			_close_cross_cut(combined,meshes,source_box,shift,axis,cursor,stop,cross_axis,cross_low,-1,profile if join_source else [],profile_cache,attach,source_left,segment_clearances)
+			_close_cross_cut(combined,meshes,source_box,shift,axis,cursor,stop,cross_axis,cross_high,1,profile if join_source else [],profile_cache,attach,source_left,segment_clearances)
 		# A clipped stepped building can leave only upper-storey geometry.
 		# Let the caller use its neighbour instead of creating a floating fill.
 		if combined.get_surface_count()>0 and combined.get_aabb().position.y<=max_bottom:
@@ -174,7 +178,7 @@ static func _stitch(polygon: Array, profile: Array, cache: Dictionary, axis: int
 			result.append([b,a,ends[0],ends[1]])
 	return result
 
-static func _close_cross_cut(combined: ArrayMesh, meshes: Array, source_box: AABB, shift: Vector3, axis: int, low: float, high: float, cross_axis: int, boundary: float, side: int, profile: Array, cache: Dictionary, attach: float, left: bool) -> void:
+static func _close_cross_cut(combined: ArrayMesh, meshes: Array, source_box: AABB, shift: Vector3, axis: int, low: float, high: float, cross_axis: int, boundary: float, side: int, profile: Array, cache: Dictionary, attach: float, left: bool, clearances: Array[AABB]) -> void:
 	var edge: float = (source_box.position[cross_axis] if side<0 else source_box.end[cross_axis])+shift[cross_axis]
 	if (boundary-edge)*side>=-0.02:return
 	var bounds := combined.get_aabb()
@@ -214,7 +218,7 @@ static func _close_cross_cut(combined: ArrayMesh, meshes: Array, source_box: AAB
 				polygon=_clip(_clip(polygon,axis,low,true),axis,high,false)
 				polygon=_clip(_clip(polygon,1,bounds.position.y,true),1,bounds.end.y,false)
 				var triangles: Array = []
-				for piece: Array in _stitch(polygon,profile,cache,axis,attach,left,low,high):triangles.append_array(_triangulate(piece))
+				for piece: Array in _stitch(polygon,profile,cache,axis,attach,left,low,high):triangles.append_array(_clearance_triangles(piece,clearances))
 				for triangle: Array in triangles:
 					if xf.basis.determinant()<0:triangle.reverse()
 					for vertex in triangle:
@@ -222,6 +226,29 @@ static func _close_cross_cut(combined: ArrayMesh, meshes: Array, source_box: AAB
 			if count>0:
 				if not uvs.is_empty():builder.generate_tangents()
 				builder.commit(combined)
+
+static func _clearance_triangles(polygon: Array, clearances: Array[AABB]) -> Array:
+	var triangles := _triangulate(polygon)
+	for box in clearances:
+		var outside: Array = []
+		for triangle: Array in triangles:
+			var a: Vector3 = triangle[0].v
+			var b: Vector3 = triangle[1].v
+			var c: Vector3 = triangle[2].v
+			var low := a.min(b).min(c)
+			var high := a.max(b).max(c)
+			if not AABB(low,high-low).intersects(box):
+				outside.append(triangle)
+				continue
+			var remaining := triangle
+			for axis in 3:
+				outside.append_array(_triangulate(_clip(remaining,axis,box.position[axis],false)))
+				remaining = _clip(remaining,axis,box.position[axis],true)
+				outside.append_array(_triangulate(_clip(remaining,axis,box.end[axis],true)))
+				remaining = _clip(remaining,axis,box.end[axis],false)
+				if remaining.is_empty(): break
+		triangles = outside
+	return triangles
 
 static func _triangulate(polygon: Array) -> Array:
 	polygon=polygon.duplicate()

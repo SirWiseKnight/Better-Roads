@@ -89,10 +89,17 @@ static func fill_boundaries(world: Node3D, assemblies: Array, poses: Dictionary,
 				index=0
 			else:index+=1
 		merged.append(request)
+	# Estonia fixed this - new facade sections leave room for the original fire escapes.
+	var clearances: Array[AABB] = []
+	for prop: Node3D in world.get_node("City/Props").get_children():
+		if not prop.scene_file_path.contains("/Props/FireEscape/") or not boxes.has(prop): continue
+		var box: AABB = boxes[prop]
+		box.position += prop.global_position-(poses[prop] as Transform3D).origin
+		clearances.append(box.grow(0.02))
 	for request in merged:
-		var count := preload("facade_join.gd").add(world.get_node("City/Buildings"),request.source,request.box,request.axis,request.low,request.high,filled,Vector3.ZERO,request.cross,request.cross_low,request.cross_high,request.bottom)
+		var count := preload("facade_join.gd").add(world.get_node("City/Buildings"),request.source,request.box,request.axis,request.low,request.high,filled,Vector3.ZERO,request.cross,request.cross_low,request.cross_high,request.bottom,Vector3.ZERO,clearances)
 		if count==0 and request.has("fallback"):
-			count=preload("facade_join.gd").add(world.get_node("City/Buildings"),request.fallback,request.fallback_box,request.axis,request.low,request.high,filled,Vector3.ZERO,request.cross,request.cross_low,request.cross_high,request.bottom)
+			count=preload("facade_join.gd").add(world.get_node("City/Buildings"),request.fallback,request.fallback_box,request.axis,request.low,request.high,filled,Vector3.ZERO,request.cross,request.cross_low,request.cross_high,request.bottom,Vector3.ZERO,clearances)
 		filled+=count
 	report.facade_joins=filled
 
