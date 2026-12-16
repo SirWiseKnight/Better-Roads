@@ -520,6 +520,7 @@ func apply() -> void:
 	CBRoadBake.mark_all_dirty(world.get_tree())
 	for piece in world.get_tree().get_nodes_in_group(CBRoadBake.PIECE_GROUP):
 		if world.is_ancestor_of(piece) and piece.has_method("_changed"): piece.call("_changed")
+	_cover_road_seams()
 	ground_repair.repair_after_rebuild.call_deferred(report)
 	_restore_road_lamps.call_deferred()
 	# Procedural wires cached their endpoints during _ready, before the layout.
@@ -534,6 +535,36 @@ func apply() -> void:
 	poses.clear()
 	boxes.clear()
 	path_state.clear()
+
+func _cover_road_seams() -> void:
+	# Estonia fixed this - tiny black lines by the curbs. Added a thin strip of asphalt underneath.
+	const HALF_WIDTH := 0.01
+	const SURFACE_INSET := 0.005
+	const MeshBuilder := preload("res://addons/city_builder/roads/cb_mesh.gd")
+	var builder := MeshBuilder.new()
+	for row in road_state:
+		var road: CBRoad = row.node
+		if not CBRoad.is_road_kind(road.kind) or not road.sidewalks or road.points.size()<2: continue
+		road._ensure_geo()
+		var holes := road.surface_holes()
+		var lift := Vector3.UP*(road.top_offset()-SURFACE_INSET)
+		var material := road.surface_material()
+		for edge: PackedVector3Array in [road._left,road._right]:
+			for i in edge.size()-1:
+				var a := edge[i]+lift
+				var b := edge[i+1]+lift
+				var a_side := (edge[i]-road.points[i]).slide(Vector3.UP).normalized()*HALF_WIDTH
+				var b_side := (edge[i+1]-road.points[i+1]).slide(Vector3.UP).normalized()*HALF_WIDTH
+				for quad_half: Array in [[a-a_side,b-b_side,b+b_side],[a-a_side,b+b_side,a+a_side]]:
+					for tri: Array in MeshBuilder.cut_triangle(quad_half,holes):
+						builder.tri(road.to_global(tri[0]),road.to_global(tri[1]),road.to_global(tri[2]),material,Vector3.UP,false)
+	if builder.vertex_count()==0: return
+	var mesh := MeshInstance3D.new()
+	mesh.name = "BetterRoadsSeamCover"
+	mesh.mesh = builder.to_mesh()
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(mesh)
+	mesh.global_transform = Transform3D.IDENTITY
 
 func _restore_road_lamps() -> void:
 	# Native regeneration re-spaces lamps and drops some near wider junctions.
