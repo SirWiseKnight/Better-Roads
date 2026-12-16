@@ -123,11 +123,41 @@ static func _sign_attachment(sign: Node3D, assemblies: Array) -> Dictionary:
 
 static func stretch_fences(parent: Node, boxes: Dictionary, poses: Dictionary, assemblies: Array, coordinates: CoordinateMap) -> void:
 	if parent == null: return
-	var adjustments := _anchor_fences(parent,boxes,assemblies,coordinates)
+	var roof_moves := _roof_fence_moves(parent,boxes,assemblies)
+	var adjustments := _anchor_fences(parent,boxes,assemblies,coordinates,roof_moves)
 	for node in parent.get_children():
-		if node is Node3D: _expand_span(node,boxes,poses,adjustments,coordinates)
+		if not node is Node3D: continue
+		if roof_moves.has(node):
+			var xf: Transform3D = poses[node]
+			xf.origin += roof_moves[node] as Vector3
+			node.global_transform = xf
+			if node is Knockable and node._listed: node._place()
+		else:
+			_expand_span(node,boxes,poses,adjustments,coordinates)
 
-static func _anchor_fences(parent: Node, boxes: Dictionary, assemblies: Array, coordinates: CoordinateMap) -> Dictionary:
+static func _roof_fence_moves(parent: Node, boxes: Dictionary, assemblies: Array) -> Dictionary:
+	# Estonia fixed this - roof fences keep their full size and move with the building.
+	var roofs: Array[Dictionary] = []
+	for group: Dictionary in assemblies:
+		if group.nodes[0] is SewerChunk: continue
+		for member: AABB in group.members:
+			if member.size.y < 1.0: continue
+			var footprint := Rect2(Vector2(member.position.x,member.position.z),Vector2(member.size.x,member.size.z))
+			roofs.append({"footprint":footprint.grow(0.12),"height":member.end.y,"move":group.move})
+	var moves: Dictionary = {}
+	for node in parent.get_children():
+		if not boxes.has(node) or not node is Node3D: continue
+		var box: AABB = boxes[node]
+		var footprint := Rect2(Vector2(box.position.x,box.position.z),Vector2(box.size.x,box.size.z))
+		var nearest := 0.4
+		for roof in roofs:
+			var distance := absf(box.position.y-float(roof.height))
+			if distance >= nearest or not (roof.footprint as Rect2).encloses(footprint): continue
+			moves[node] = roof.move
+			nearest = distance
+	return moves
+
+static func _anchor_fences(parent: Node, boxes: Dictionary, assemblies: Array, coordinates: CoordinateMap, roof_moves: Dictionary) -> Dictionary:
 	var fence_adjustments: Dictionary = {}
 	# Collinear wall panels share one transverse position. Keep attached runs
 	# against their original building; perpendicular end panels absorb the
@@ -135,7 +165,7 @@ static func _anchor_fences(parent: Node, boxes: Dictionary, assemblies: Array, c
 	var rows: Array = []
 	var parents: Array[int] = []
 	for node in parent.get_children():
-		if not boxes.has(node):continue
+		if not boxes.has(node) or roof_moves.has(node):continue
 		var box: AABB = boxes[node]
 		var axis := 0 if box.size.x>box.size.z else 2
 		rows.append({"node":node,"box":box,"axis":axis})
