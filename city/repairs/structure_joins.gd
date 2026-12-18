@@ -1,8 +1,8 @@
 extends RefCounted
 
-const CoordinateMap := preload("../coordinate_map.gd")
+const CoordinateMap := preload("res://mods/better_roads/city/coordinate_map.gd")
 
-const WorldObjects := preload("../world_objects.gd")
+const WorldObjects := preload("res://mods/better_roads/city/world_objects.gd")
 
 static func fill_boundaries(world: Node3D, assemblies: Array, poses: Dictionary, boxes: Dictionary, report: Dictionary) -> void:
 	# New space can open between previously touching scenery buildings. Fill
