@@ -11,7 +11,7 @@ static func apply(world: Node3D, streets: Node) -> void:
 	expansion.configure(world,streets)
 	expansion.apply()
 	streets.expansion = expansion
-	preload("../save_coordinates.gd").restore_activities()
+	preload("res://mods/better_roads/save_coordinates.gd").restore_activities()
 	world.set_meta(&"better_roads_expanded",true)
 	streets.last_report = expansion.report
 	streets.last_report.no_walk = streets._crosswalks.rebuild(world)

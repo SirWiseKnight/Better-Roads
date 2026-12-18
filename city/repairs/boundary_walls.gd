@@ -1,6 +1,6 @@
 extends RefCounted
 
-const WorldObjects := preload("../world_objects.gd")
+const WorldObjects := preload("res://mods/better_roads/city/world_objects.gd")
 
 # Concrete boundary/retaining panels are connected structures, not individual
 # sidewalk props. Keep their authored joins, including the cap across a road end.
